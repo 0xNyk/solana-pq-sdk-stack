@@ -37,13 +37,13 @@ importers:
   demo:
     dependencies:
       '@solana/anchor-pq':
-        specifier: 'workspace:*'
+        specifier: workspace:*
         version: link:../packages/anchor-pq
       '@solana/siws-pq':
-        specifier: 'workspace:*'
+        specifier: workspace:*
         version: link:../packages/siws-pq
       '@solana/wallet-standard-pq':
-        specifier: 'workspace:*'
+        specifier: workspace:*
         version: link:../packages/wallet-standard-pq
 
   packages/anchor-pq:
@@ -55,7 +55,7 @@ importers:
         specifier: ^0.4.1
         version: 0.4.1
       '@solana/wallet-standard-pq':
-        specifier: 'workspace:*'
+        specifier: workspace:*
         version: link:../wallet-standard-pq
 
   packages/siws-pq:
@@ -67,7 +67,7 @@ importers:
         specifier: ^0.4.1
         version: 0.4.1
       '@solana/wallet-standard-pq':
-        specifier: 'workspace:*'
+        specifier: workspace:*
         version: link:../wallet-standard-pq
 
   packages/wallet-standard-pq:
