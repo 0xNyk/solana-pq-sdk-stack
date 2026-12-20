@@ -34,6 +34,54 @@ importers:
         specifier: ^3.0.5
         version: 3.2.7(@types/node@22.20.8)(tsx@4.23.16)
 
+  demo:
+    dependencies:
+      '@solana/anchor-pq':
+        specifier: 'workspace:*'
+        version: link:../packages/anchor-pq
+      '@solana/siws-pq':
+        specifier: 'workspace:*'
+        version: link:../packages/siws-pq
+      '@solana/wallet-standard-pq':
+        specifier: 'workspace:*'
+        version: link:../packages/wallet-standard-pq
+
+  packages/anchor-pq:
+    dependencies:
+      '@noble/curves':
+        specifier: ^1.8.1
+        version: 1.9.7
+      '@noble/post-quantum':
+        specifier: ^0.4.1
+        version: 0.4.1
+      '@solana/wallet-standard-pq':
+        specifier: 'workspace:*'
+        version: link:../wallet-standard-pq
+
+  packages/siws-pq:
+    dependencies:
+      '@noble/curves':
+        specifier: ^1.8.1
+        version: 1.9.7
+      '@noble/post-quantum':
+        specifier: ^0.4.1
+        version: 0.4.1
+      '@solana/wallet-standard-pq':
+        specifier: 'workspace:*'
+        version: link:../wallet-standard-pq
+
+  packages/wallet-standard-pq:
+    dependencies:
+      '@noble/curves':
+        specifier: ^1.8.1
+        version: 1.9.7
+      '@noble/hashes':
+        specifier: ^1.7.1
+        version: 1.8.2
+      '@noble/post-quantum':
+        specifier: ^0.4.1
+        version: 0.4.1
+
 packages:
 
   '@esbuild/aix-ppc64@0.25.12':
