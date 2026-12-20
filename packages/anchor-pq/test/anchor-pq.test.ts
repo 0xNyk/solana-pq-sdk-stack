@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ML_DSA_44_TYPED_SLOT_BYTES,
   SIGNATURE_SCHEME_ED25519,
@@ -19,6 +19,7 @@ import {
   TOKEN_PROGRAM_ID,
   TokenOwnerOffCurveError,
   buildV2Transaction,
+  createJsonRpcV2Transport,
   getAssociatedTokenAddressPQ,
   signV2Transaction,
   type RpcV2Transport,
@@ -114,6 +115,28 @@ describe("@solana/anchor-pq", () => {
     expect(breakdown.signatureSlots[1]!.bytes).toBe(65);
   });
 
+  it("preserves program return data, null, and omitted fields in TxV2 simulations", async () => {
+    const transport = createJsonRpcV2Transport("https://rpc.invalid");
+    const wire = new Uint8Array([1, 2, 3]);
+    const programId = encodeBase58(SYSTEM_PROGRAM_ID_BYTES);
+    const returnData = { programId, data: ["AQAA", "base64"] };
+    const response = (fields: object) =>
+      Response.json({ result: { value: { err: null, logs: [], ...fields } } });
+    const rpc = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(response({ returnData }))
+      .mockResolvedValueOnce(response({ returnData: null }))
+      .mockResolvedValueOnce(response({}));
+    try {
+      const result = await transport.simulateTransactionV2(wire);
+      expect(result.returnData?.programId).toBe(programId);
+      expect(result.returnData?.data).toEqual(["AQAA", "base64"]);
+      expect((await transport.simulateTransactionV2(wire)).returnData).toBeNull();
+      expect((await transport.simulateTransactionV2(wire)).returnData).toBeUndefined();
+    } finally {
+      rpc.mockRestore();
+    }
+  });
+
   it("supports AnchorPqProvider sendV2, simulateV2, and off-curve ATA helper", async () => {
     const pqWallet = MlDsa44Signer.generate(new Uint8Array(32).fill(21));
     const receivedWires: Uint8Array[] = [];
@@ -164,6 +187,7 @@ describe("@solana/anchor-pq", () => {
     const sim = await provider.simulateV2([ix]);
     expect(sim.simulation.err).toBeNull();
     expect(sim.simulation.unitsConsumed).toBe(1890);
+    expect(sim.simulation.returnData).toBeUndefined();
 
     const sent = await provider.sendV2([ix]);
     expect(sent.signatureOrTxid).toBe(sent.txidHex);
