@@ -1,0 +1,14 @@
+{
+  "name": "@solana/pq-wallet-demo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@solana/anchor-pq": "workspace:*",
+    "@solana/siws-pq": "workspace:*",
+    "@solana/wallet-standard-pq": "workspace:*"
+  }
+}

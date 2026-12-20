@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Post-Quantum Solana Wallet &amp; TxV2 Workbench (SIMD-0759)</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Post-Quantum Solana Wallet &amp; TxV2 Workbench</h1>
+        <p class="subtitle">Real FIPS 204 ML-DSA-44 keygen, off-curve PDA derivation, PQ SIWS, and SIMD-0759 TxV2 wire inspection in your browser.</p>
+      </div>
+      <div class="badge-row">
+        <span class="badge">SIMD-0759 TxV2</span>
+        <span class="badge">SIMD-0742 8 KB</span>
+        <span class="badge">FIPS 204 ML-DSA-44</span>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2>1. ML-DSA-44 Keypair &amp; Off-Curve PDA <span class="step-num">@solana/wallet-standard-pq</span></h2>
+        <div class="actions">
+          <button id="btn-keygen">Generate ML-DSA-44 Wallet</button>
+        </div>
+        <div class="kv">
+          <div class="k">Solana Address</div><div class="v" id="pq-address">(click Generate)</div>
+          <div class="k">Canonical Bump</div><div class="v" id="pq-bump">-</div>
+          <div class="k">Public Key</div><div class="v" id="pq-pk-len">-</div>
+          <div class="k">Off-Curve PDA</div><div class="v" id="pq-offcurve">-</div>
+          <div class="k">Browser Keygen</div><div class="v" id="pq-keygen-ms">-</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>2. Off-Curve ATA Derivation <span class="step-num">@solana/anchor-pq</span></h2>
+        <div class="actions">
+          <button id="btn-ata-legacy" class="danger" disabled>Test Legacy allowOwnerOffCurve=false</button>
+        </div>
+        <div class="kv">
+          <div class="k">SPL Token ATA</div><div class="v" id="ata-spl">-</div>
+          <div class="k">Token-2022 ATA</div><div class="v" id="ata-t22">-</div>
+        </div>
+        <div id="ata-status" class="status">Waiting for keypair...</div>
+      </section>
+
+      <section class="card full">
+        <h2>3. Post-Quantum Sign-In With Solana (SIWS-PQ) <span class="step-num">@solana/siws-pq</span></h2>
+        <div class="actions">
+          <button id="btn-siws" disabled>Sign &amp; Verify SIWS-PQ</button>
+          <button id="btn-siws-tamper" class="danger" disabled>Simulate Message Tamper</button>
+        </div>
+        <div id="siws-status" class="status">Generate a wallet first.</div>
+        <pre class="code" id="siws-meta"></pre>
+        <pre class="code" id="siws-message"></pre>
+      </section>
+
+      <section class="card full">
+        <h2>4. SIMD-0759 TxV2 Wire Builder &amp; Inspector <span class="step-num">0x82 + 3734 B slot</span></h2>
+        <div class="actions">
+          <button id="btn-txv2" disabled>Build, Sign &amp; Inspect TxV2</button>
+          <label class="toggle">
+            <input type="checkbox" id="chk-ed-cosigner" />
+            Include Ed25519 co-signer (+65 B mixed scheme)
+          </label>
+        </div>
+        <div id="tx-status" class="status">Generate a wallet first.</div>
+        <div class="bar" id="tx-bar"></div>
+        <table>
+          <thead>
+            <tr><th>Section</th><th>Bytes</th><th>Details</th></tr>
+          </thead>
+          <tbody id="tx-table-body"></tbody>
+        </table>
+        <div class="kv">
+          <div class="k">BLAKE3 TxID</div><div class="v" id="tx-txid">-</div>
+          <div class="k">Wire Preview</div><div class="v" id="tx-wire-hex">-</div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
