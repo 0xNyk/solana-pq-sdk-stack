@@ -4428,8 +4428,9 @@ function deserializeTypedSignature(bytes, startOffset = 0) {
   }
   throw new Error(`Unknown signature scheme discriminant: 0x${scheme.toString(16)}`);
 }
+var TX_MESSAGE_HASH_PREFIX = new TextEncoder().encode("solana-tx-message-v1");
 function computeTransactionV2Id(serializedMessageV2) {
-  return blake3(serializedMessageV2);
+  return blake3.create().update(TX_MESSAGE_HASH_PREFIX).update(serializedMessageV2).digest();
 }
 function serializeTransactionV2(tx, options) {
   if (tx.signatures.length !== tx.message.header.numRequiredSignatures) {
