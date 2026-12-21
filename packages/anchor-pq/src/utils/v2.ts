@@ -296,6 +296,10 @@ export interface SimulateV2Result {
   readonly err: unknown | null;
   readonly logs: readonly string[] | null;
   readonly unitsConsumed?: number;
+  readonly returnData?: {
+    readonly programId: string;
+    readonly data: readonly [string, "base64"];
+  } | null;
 }
 
 export interface RpcV2Transport {
