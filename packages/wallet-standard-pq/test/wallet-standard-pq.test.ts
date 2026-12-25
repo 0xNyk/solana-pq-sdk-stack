@@ -17,6 +17,7 @@ import {
   StandardDisconnect,
   V2_MESSAGE_PREFIX,
   ReferencePqWallet,
+  bytesToHex,
   computeTransactionV2Id,
   createPqWalletRegistry,
   decodeBase58,
@@ -110,6 +111,19 @@ describe("@solana/wallet-standard-pq", () => {
     expect(onCurveClaim.reason).toContain("off-curve");
   });
 
+  it("matches the finalized Edgenet TxV2 ID for the serialized message", () => {
+    // getTransaction(base64), slot 1264185: the first 164 bytes are the message;
+    // the remaining 3734 bytes are the ML-DSA-44 signature slot.
+    const message = Buffer.from(
+      "ggEAAQwAAAA4TJRlSoOqbSAzf3PBKJ7axYKc49HsSkajri9rYgPhzAED2QBJmqrnEjUJqSR4zjtX" +
+      "7niDzrWxLuNj7DjZheYxLphVNYwWIPdqNVW0anZXGyqGiAS7arfuDgkK148KWwiKbwAAAAAAAAAA" +
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA6AMAAAAAAAQCAgwAAAECAAAAiBMAAAAAAAA=",
+      "base64"
+    );
+    const expectedId = "de22acfe8aafb142047ff3f9c1c6dd38523d4fb5f085e2f0543672a6224c3f19";
+    expect(bytesToHex(computeTransactionV2Id(message))).toBe(expectedId);
+  });
+
   it("serializes, deserializes, inspects, and verifies TxV2 wire payloads", async () => {
     const wallet = ReferencePqWallet.create({
       mlDsa44Seed: new Uint8Array(32).fill(42),
@@ -168,6 +182,7 @@ describe("@solana/wallet-standard-pq", () => {
     expect(verified.valid).toBe(true);
 
     const breakdown = inspectTransactionV2Bytes(signedOut!.signedTransaction);
+    expect(breakdown.txidHex).toBe(bytesToHex(signedOut!.txid));
     expect(breakdown.totalBytes).toBe(unsignedMsgBytes.length + ML_DSA_44_TYPED_SLOT_BYTES);
     expect(breakdown.totalBytes).toBeLessThan(MAX_TX_V2_SIZE);
     expect(breakdown.signatureSlots[0]!.bytes).toBe(3734);

@@ -18,7 +18,7 @@ Aligned byte-for-byte with live Edgenet (`apfitzge/agave` `pq_tx_sdk_integration
 
 - **V2 Message Prefix:** `0x82` (`MESSAGE_VERSION_PREFIX | 2`).
 - **Transaction Order:** `[SerializedMessageV2] || [TypedSignature_0] || ... || [TypedSignature_(n-1)]` (exact consumption, no trailing bytes).
-- **Transaction ID (SIMD-0763):** `BLAKE3(SerializedMessageV2)` (32 bytes, hex-encoded on RPC).
+- **Transaction ID (SIMD-0763):** `BLAKE3(b"solana-tx-message-v1" || SerializedMessageV2)` (32 bytes, displayed as lowercase hex on RPC). Signers still sign `SerializedMessageV2` directly.
 - **Typed Signature Wire Slots:**
   - `0x00` Ed25519: `1 B scheme + 64 B sig = 65 B`
   - `0x01` ML-DSA-44 (FIPS 204): `1 B scheme + 1 B bump + 1,312 B pk + 2,420 B sig = 3,734 B`

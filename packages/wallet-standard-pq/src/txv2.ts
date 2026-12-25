@@ -94,7 +94,7 @@ export function bytesToHex(bytes: Uint8Array): string {
 
 /**
  * Serializes a SIMD-0759 V2 message starting with V2_PREFIX (0x82).
- * This exact byte slice is what signers sign and what BLAKE3 hashes for txid.
+ * Signers sign these bytes directly. The transaction ID also uses a domain prefix.
  */
 export function serializeMessageV2(message: MessageV2): Uint8Array {
   if (message.lifetimeSpecifier.length !== 32) {
@@ -409,11 +409,11 @@ export function deserializeTypedSignature(
   throw new Error(`Unknown signature scheme discriminant: 0x${scheme.toString(16)}`);
 }
 
-/**
- * Computes the SIMD-0763 / V2 transaction ID: BLAKE3(serializedMessageV2).
- */
+const TX_MESSAGE_HASH_PREFIX = new TextEncoder().encode("solana-tx-message-v1");
+
+/** Matches VersionedMessage::txid_raw_message in the Edgenet Rust SDK. */
 export function computeTransactionV2Id(serializedMessageV2: Uint8Array): Uint8Array {
-  return blake3(serializedMessageV2);
+  return blake3.create().update(TX_MESSAGE_HASH_PREFIX).update(serializedMessageV2).digest();
 }
 
 /**
