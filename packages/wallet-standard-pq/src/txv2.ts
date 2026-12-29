@@ -13,6 +13,7 @@ import {
   ML_DSA_44_PUBLIC_KEY_BYTES,
   ML_DSA_44_SIGNATURE_BYTES,
   ML_DSA_44_TYPED_SLOT_BYTES,
+  SCHEME_WIRE_SPECS,
   SIGNATURE_SCHEME_ED25519,
   SIGNATURE_SCHEME_ML_DSA_44,
   V2_MESSAGE_PREFIX,
@@ -416,6 +417,32 @@ export function computeTransactionV2Id(serializedMessageV2: Uint8Array): Uint8Ar
   return blake3.create().update(TX_MESSAGE_HASH_PREFIX).update(serializedMessageV2).digest();
 }
 
+/** Exact signed wire length for a serialized V2 message and its required signer schemes. */
+export function estimateTransactionV2Size(
+  serializedMessage: Uint8Array,
+  signerSchemes: readonly ActiveSignatureScheme[]
+): number {
+  if (serializedMessage[0] !== V2_MESSAGE_PREFIX || serializedMessage[1] !== signerSchemes.length) {
+    throw new Error("Expected a serialized V2 message and one scheme per required signer");
+  }
+
+  let size = serializedMessage.byteLength;
+  for (const scheme of signerSchemes) {
+    const spec = SCHEME_WIRE_SPECS[scheme];
+    if (!spec?.active) throw new Error(`Unsupported signature scheme: ${scheme}`);
+    size += spec.prefixedSlotBytes;
+  }
+  return size;
+}
+
+export function assertTransactionV2Size(size: number): void {
+  if (size > MAX_TX_V2_SIZE) {
+    throw new Error(
+      `Serialized TxV2 size (${size} B) exceeds SIMD-0742 limit (${MAX_TX_V2_SIZE} B) by ${size - MAX_TX_V2_SIZE} B`
+    );
+  }
+}
+
 /**
  * Serializes a complete SIMD-0759 TxV2 wire payload:
  *   [SerializedMessageV2] || [TypedSignature_0] || ... || [TypedSignature_(n-1)]
@@ -434,11 +461,7 @@ export function serializeTransactionV2(
   let total = msgBytes.length;
   for (const chunk of sigChunks) total += chunk.length;
 
-  if (!options?.allowOversize && total > MAX_TX_V2_SIZE) {
-    throw new Error(
-      `Serialized TxV2 size (${total} B) exceeds SIMD-0742 limit (${MAX_TX_V2_SIZE} B)`
-    );
-  }
+  if (!options?.allowOversize) assertTransactionV2Size(total);
 
   const out = new Uint8Array(total);
   out.set(msgBytes, 0);

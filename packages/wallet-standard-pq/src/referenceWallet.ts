@@ -13,9 +13,11 @@ import {
 } from "./constants.js";
 import { bytesEqual, deriveTypedSignerAddress, toAddressBytes } from "./pda.js";
 import {
+  assertTransactionV2Size,
   computeTransactionV2Id,
   deserializeMessageV2,
   deserializeTransactionV2,
+  estimateTransactionV2Size,
   serializeMessageV2,
   serializeTransactionV2,
   serializeTypedSignature,
@@ -275,9 +277,7 @@ export class ReferencePqWallet implements PqWalletStandardWallet {
   private async handleSignTypedTransactions(
     inputs: readonly SolanaSignTypedTransactionInput[]
   ): Promise<readonly SolanaSignTypedTransactionOutput[]> {
-    const outputs: SolanaSignTypedTransactionOutput[] = [];
-
-    for (const input of inputs) {
+    const prepared = inputs.map((input) => {
       const kp = this.requireKeypair(input.account.address);
       const raw = input.transaction;
       if (raw.length === 0 || raw[0] !== V2_MESSAGE_PREFIX) {
@@ -312,6 +312,14 @@ export class ReferencePqWallet implements PqWalletStandardWallet {
         );
       }
 
+      // An existing co-signing slot may be a placeholder for a different scheme.
+      const schemes = signatures.map((slot) => slot.scheme);
+      schemes[signerIndex] = kp.schemeId;
+      assertTransactionV2Size(estimateTransactionV2Size(msgBytes, schemes));
+      return { kp, msgBytes, message, signatures, signerIndex };
+    });
+
+    return prepared.map(({ kp, msgBytes, message, signatures, signerIndex }) => {
       const envelope = this.signRaw(kp, msgBytes);
       const entry: TypedSignatureEntry = {
         scheme: envelope.schemeId,
@@ -323,18 +331,12 @@ export class ReferencePqWallet implements PqWalletStandardWallet {
         signature: envelope.signature,
       };
 
-      if (signatures.length === 0) {
-        signatures = [entry];
-      } else {
-        signatures[signerIndex] = entry;
-      }
+      signatures[signerIndex] = entry;
 
       const signedTransaction = serializeTransactionV2({ message, signatures });
       const txid = computeTransactionV2Id(msgBytes);
-      outputs.push({ signedTransaction, signature: envelope, txid });
-    }
-
-    return outputs;
+      return { signedTransaction, signature: envelope, txid };
+    });
   }
 
   private async handleSignTypedMessages(
