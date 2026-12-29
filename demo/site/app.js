@@ -4432,6 +4432,25 @@ var TX_MESSAGE_HASH_PREFIX = new TextEncoder().encode("solana-tx-message-v1");
 function computeTransactionV2Id(serializedMessageV2) {
   return blake3.create().update(TX_MESSAGE_HASH_PREFIX).update(serializedMessageV2).digest();
 }
+function estimateTransactionV2Size(serializedMessage, signerSchemes) {
+  if (serializedMessage[0] !== V2_MESSAGE_PREFIX || serializedMessage[1] !== signerSchemes.length) {
+    throw new Error("Expected a serialized V2 message and one scheme per required signer");
+  }
+  let size = serializedMessage.byteLength;
+  for (const scheme of signerSchemes) {
+    const spec = SCHEME_WIRE_SPECS[scheme];
+    if (!spec?.active) throw new Error(`Unsupported signature scheme: ${scheme}`);
+    size += spec.prefixedSlotBytes;
+  }
+  return size;
+}
+function assertTransactionV2Size(size) {
+  if (size > MAX_TX_V2_SIZE) {
+    throw new Error(
+      `Serialized TxV2 size (${size} B) exceeds SIMD-0742 limit (${MAX_TX_V2_SIZE} B) by ${size - MAX_TX_V2_SIZE} B`
+    );
+  }
+}
 function serializeTransactionV2(tx, options) {
   if (tx.signatures.length !== tx.message.header.numRequiredSignatures) {
     throw new Error(
@@ -4442,11 +4461,7 @@ function serializeTransactionV2(tx, options) {
   const sigChunks = tx.signatures.map((s) => serializeTypedSignature(s));
   let total = msgBytes.length;
   for (const chunk of sigChunks) total += chunk.length;
-  if (!options?.allowOversize && total > MAX_TX_V2_SIZE) {
-    throw new Error(
-      `Serialized TxV2 size (${total} B) exceeds SIMD-0742 limit (${MAX_TX_V2_SIZE} B)`
-    );
-  }
+  if (!options?.allowOversize) assertTransactionV2Size(total);
   const out = new Uint8Array(total);
   out.set(msgBytes, 0);
   let offset = msgBytes.length;
@@ -4791,8 +4806,7 @@ var ReferencePqWallet = class _ReferencePqWallet {
     };
   }
   async handleSignTypedTransactions(inputs) {
-    const outputs = [];
-    for (const input of inputs) {
+    const prepared = inputs.map((input) => {
       const kp = this.requireKeypair(input.account.address);
       const raw = input.transaction;
       if (raw.length === 0 || raw[0] !== V2_MESSAGE_PREFIX) {
@@ -4819,6 +4833,12 @@ var ReferencePqWallet = class _ReferencePqWallet {
           `Account ${kp.address} is not among the ${numReq} required signers of this V2 transaction`
         );
       }
+      const schemes = signatures.map((slot) => slot.scheme);
+      schemes[signerIndex] = kp.schemeId;
+      assertTransactionV2Size(estimateTransactionV2Size(msgBytes, schemes));
+      return { kp, msgBytes, message, signatures, signerIndex };
+    });
+    return prepared.map(({ kp, msgBytes, message, signatures, signerIndex }) => {
       const envelope = this.signRaw(kp, msgBytes);
       const entry = {
         scheme: envelope.schemeId,
@@ -4826,16 +4846,11 @@ var ReferencePqWallet = class _ReferencePqWallet {
         publicKey: envelope.schemeId === SIGNATURE_SCHEME_ED25519 ? new Uint8Array(0) : envelope.publicKey,
         signature: envelope.signature
       };
-      if (signatures.length === 0) {
-        signatures = [entry];
-      } else {
-        signatures[signerIndex] = entry;
-      }
+      signatures[signerIndex] = entry;
       const signedTransaction = serializeTransactionV2({ message, signatures });
       const txid = computeTransactionV2Id(msgBytes);
-      outputs.push({ signedTransaction, signature: envelope, txid });
-    }
-    return outputs;
+      return { signedTransaction, signature: envelope, txid };
+    });
   }
   async handleSignTypedMessages(inputs) {
     return inputs.map((input) => {
@@ -5328,14 +5343,23 @@ async function signV2Transaction(message, signers, options) {
     throw new Error(`Too many signers: required ${numReq}, provided ${signers.length}`);
   }
   const serializedMessage = serializeMessageV2(message);
-  const orderedSignatures = [];
-  for (let i = 0; i < requiredKeys.length; i++) {
-    const reqKey = requiredKeys[i];
+  const orderedSigners = requiredKeys.map((reqKey) => {
     const signer = signers.find((s) => bytesEqual(s.addressBytes, reqKey));
     if (!signer) {
       throw new Error(`Missing required signer for account ${encodeBase58(reqKey)}`);
     }
+    return signer;
+  });
+  if (!options?.allowOversize) {
+    const schemes = orderedSigners.map((signer) => signer.schemeId);
+    assertTransactionV2Size(estimateTransactionV2Size(serializedMessage, schemes));
+  }
+  const orderedSignatures = [];
+  for (const signer of orderedSigners) {
     const entry = await signer.signV2Message(serializedMessage);
+    if (entry.scheme !== signer.schemeId) {
+      throw new Error(`Signature scheme for ${signer.address} differs from its declared scheme`);
+    }
     orderedSignatures.push(entry);
   }
   const transaction = {
