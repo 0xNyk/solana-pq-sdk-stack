@@ -2,10 +2,12 @@ import { ed25519 } from "@noble/curves/ed25519";
 import {
   SIGNATURE_SCHEME_ED25519,
   SIGNATURE_SCHEME_ML_DSA_44,
+  assertTransactionV2Size,
   bytesEqual,
   bytesToHex,
   computeTransactionV2Id,
   encodeBase58,
+  estimateTransactionV2Size,
   generateEd25519Keypair,
   generateMlDsa44Keypair,
   mlDsa44Sign,
@@ -258,15 +260,24 @@ export async function signV2Transaction(
   }
 
   const serializedMessage = serializeMessageV2(message);
-  const orderedSignatures: TypedSignatureEntry[] = [];
-
-  for (let i = 0; i < requiredKeys.length; i++) {
-    const reqKey = requiredKeys[i]!;
+  const orderedSigners = requiredKeys.map((reqKey) => {
     const signer = signers.find((s) => bytesEqual(s.addressBytes, reqKey));
     if (!signer) {
       throw new Error(`Missing required signer for account ${encodeBase58(reqKey)}`);
     }
+    return signer;
+  });
+  if (!options?.allowOversize) {
+    const schemes = orderedSigners.map((signer) => signer.schemeId);
+    assertTransactionV2Size(estimateTransactionV2Size(serializedMessage, schemes));
+  }
+
+  const orderedSignatures: TypedSignatureEntry[] = [];
+  for (const signer of orderedSigners) {
     const entry = await signer.signV2Message(serializedMessage);
+    if (entry.scheme !== signer.schemeId) {
+      throw new Error(`Signature scheme for ${signer.address} differs from its declared scheme`);
+    }
     orderedSignatures.push(entry);
   }
 
