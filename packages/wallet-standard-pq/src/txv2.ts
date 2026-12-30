@@ -9,12 +9,16 @@ import {
   CONFIG_MASK_PRIORITY_FEE,
   ED25519_SIGNATURE_BYTES,
   ED25519_TYPED_SLOT_BYTES,
+  MAX_TX_V2_ACCOUNTS,
+  MAX_TX_V2_INSTRUCTIONS,
+  MAX_TX_V2_SIGNATURES,
   MAX_TX_V2_SIZE,
   ML_DSA_44_PUBLIC_KEY_BYTES,
   ML_DSA_44_SIGNATURE_BYTES,
   ML_DSA_44_TYPED_SLOT_BYTES,
   SIGNATURE_SCHEME_ED25519,
   SIGNATURE_SCHEME_ML_DSA_44,
+  TX_V2_HEAP_SIZE_ALIGNMENT,
   V2_MESSAGE_PREFIX,
   type ActiveSignatureScheme,
 } from "./constants.js";
@@ -92,30 +96,160 @@ export function bytesToHex(bytes: Uint8Array): string {
   return out;
 }
 
+const MAX_U32 = 0xffff_ffff;
+const MAX_U64 = 0xffff_ffff_ffff_ffffn;
+
+function assertUintRange(value: number, min: number, max: number, label: string): void {
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${label} must be an integer in [${min}, ${max}], got ${value}`);
+  }
+}
+
+function validateHeaderAndCounts(
+  header: MessageHeaderV2,
+  numAddresses: number,
+  numInstructions: number
+): void {
+  assertUintRange(header.numRequiredSignatures, 0, 255, "header.numRequiredSignatures");
+  assertUintRange(header.numReadonlySignedAccounts, 0, 255, "header.numReadonlySignedAccounts");
+  assertUintRange(header.numReadonlyUnsignedAccounts, 0, 255, "header.numReadonlyUnsignedAccounts");
+
+  if (header.numRequiredSignatures < 1) {
+    throw new Error(
+      `V2 message must require at least 1 signature (got ${header.numRequiredSignatures})`
+    );
+  }
+  if (header.numRequiredSignatures > MAX_TX_V2_SIGNATURES) {
+    throw new Error(
+      `V2 message supports at most ${MAX_TX_V2_SIGNATURES} required signatures, got ${header.numRequiredSignatures}`
+    );
+  }
+  if (numAddresses > MAX_TX_V2_ACCOUNTS) {
+    throw new Error(
+      `V2 message supports at most ${MAX_TX_V2_ACCOUNTS} account keys, got ${numAddresses}`
+    );
+  }
+  if (numInstructions > MAX_TX_V2_INSTRUCTIONS) {
+    throw new Error(
+      `V2 message supports at most ${MAX_TX_V2_INSTRUCTIONS} instructions, got ${numInstructions}`
+    );
+  }
+  if (header.numRequiredSignatures > numAddresses) {
+    throw new Error(
+      `numRequiredSignatures (${header.numRequiredSignatures}) exceeds accountKeys length (${numAddresses})`
+    );
+  }
+  if (header.numReadonlySignedAccounts >= header.numRequiredSignatures) {
+    throw new Error(
+      `numReadonlySignedAccounts (${header.numReadonlySignedAccounts}) must be less than numRequiredSignatures (${header.numRequiredSignatures}); fee payer must be writable`
+    );
+  }
+  if (header.numRequiredSignatures + header.numReadonlyUnsignedAccounts > numAddresses) {
+    throw new Error(
+      `Header account counts (${header.numRequiredSignatures} required signers + ${header.numReadonlyUnsignedAccounts} readonly unsigned) exceed accountKeys length (${numAddresses})`
+    );
+  }
+}
+
 /**
- * Serializes a SIMD-0759 V2 message starting with V2_PREFIX (0x82).
- * Signers sign these bytes directly. The transaction ID also uses a domain prefix.
+ * Validates all SIMD-0759 / Agave v5.0 structural and sanitization invariants
+ * on a MessageV2 (shared by serializer and deserializer).
  */
-export function serializeMessageV2(message: MessageV2): Uint8Array {
+export function validateMessageV2(message: MessageV2): void {
   if (message.lifetimeSpecifier.length !== 32) {
     throw new Error(
       `lifetimeSpecifier must be 32 bytes, got ${message.lifetimeSpecifier.length}`
     );
   }
-  if (message.accountKeys.length > 255) {
-    throw new Error(`Max 255 account keys in V2 message, got ${message.accountKeys.length}`);
-  }
-  if (message.instructions.length > 255) {
-    throw new Error(`Max 255 instructions in V2 message, got ${message.instructions.length}`);
-  }
+
+  validateHeaderAndCounts(
+    message.header,
+    message.accountKeys.length,
+    message.instructions.length
+  );
+
+  const seenKeys = new Set<string>();
   for (let i = 0; i < message.accountKeys.length; i++) {
-    if (message.accountKeys[i]!.length !== 32) {
+    const key = message.accountKeys[i]!;
+    if (key.length !== 32) {
       throw new Error(`Account key ${i} must be 32 bytes`);
     }
+    const keyHex = bytesToHex(key);
+    if (seenKeys.has(keyHex)) {
+      throw new Error(`Duplicate account key at index ${i}: ${encodeBase58(key)}`);
+    }
+    seenKeys.add(keyHex);
   }
-  if (message.config.heapSize !== undefined && message.config.heapSize % 1024 !== 0) {
-    throw new Error("heapSize must be a multiple of 1024");
+
+  if (message.config.priorityFee !== undefined) {
+    if (
+      typeof message.config.priorityFee !== "bigint" ||
+      message.config.priorityFee < 0n ||
+      message.config.priorityFee > MAX_U64
+    ) {
+      throw new Error(
+        `priorityFee must be a u64 bigint in [0, ${MAX_U64}], got ${String(message.config.priorityFee)}`
+      );
+    }
   }
+  if (message.config.computeUnitLimit !== undefined) {
+    assertUintRange(message.config.computeUnitLimit, 0, MAX_U32, "config.computeUnitLimit");
+  }
+  if (message.config.loadedAccountsDataSizeLimit !== undefined) {
+    assertUintRange(
+      message.config.loadedAccountsDataSizeLimit,
+      0,
+      MAX_U32,
+      "config.loadedAccountsDataSizeLimit"
+    );
+  }
+  if (message.config.heapSize !== undefined) {
+    assertUintRange(message.config.heapSize, 0, MAX_U32, "config.heapSize");
+    if (message.config.heapSize % TX_V2_HEAP_SIZE_ALIGNMENT !== 0) {
+      throw new Error(`heapSize must be a multiple of ${TX_V2_HEAP_SIZE_ALIGNMENT}`);
+    }
+  }
+
+  const numAddresses = message.accountKeys.length;
+  for (let ixIdx = 0; ixIdx < message.instructions.length; ixIdx++) {
+    const ix = message.instructions[ixIdx]!;
+    if (
+      !Number.isInteger(ix.programIdIndex) ||
+      ix.programIdIndex < 0 ||
+      ix.programIdIndex >= numAddresses
+    ) {
+      throw new Error(
+        `Instruction ${ixIdx} programIdIndex (${ix.programIdIndex}) is out of range for ${numAddresses} account keys`
+      );
+    }
+    if (ix.programIdIndex === 0) {
+      throw new Error(
+        `Instruction ${ixIdx} cannot use fee payer (index 0) as programIdIndex`
+      );
+    }
+    if (ix.accountKeyIndexes.length > 255) {
+      throw new Error("Instruction accountKeyIndexes exceeds u8 max (255)");
+    }
+    if (ix.data.length > 65535) {
+      throw new Error("Instruction data exceeds u16 max (65535)");
+    }
+    for (let j = 0; j < ix.accountKeyIndexes.length; j++) {
+      const accIdx = ix.accountKeyIndexes[j]!;
+      if (!Number.isInteger(accIdx) || accIdx < 0 || accIdx >= numAddresses) {
+        throw new Error(
+          `Instruction ${ixIdx} account key index (${accIdx}) is out of range for ${numAddresses} account keys`
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Serializes a SIMD-0759 V2 message starting with V2_PREFIX (0x82).
+ * Signers sign these bytes directly. The transaction ID also uses a domain prefix.
+ */
+export function serializeMessageV2(message: MessageV2): Uint8Array {
+  validateMessageV2(message);
 
   const fixedHeaderSize = 1 + 3 + 4 + 32 + 1 + 1; // 42 B (prefix + header + mask + hash + numIx + numKeys)
   const keysSize = message.accountKeys.length * 32;
@@ -123,12 +257,6 @@ export function serializeMessageV2(message: MessageV2): Uint8Array {
   let ixHeadersSize = 0;
   let ixBodiesSize = 0;
   for (const ix of message.instructions) {
-    if (ix.accountKeyIndexes.length > 255) {
-      throw new Error("Instruction accountKeyIndexes exceeds u8 max (255)");
-    }
-    if (ix.data.length > 65535) {
-      throw new Error("Instruction data exceeds u16 max (65535)");
-    }
     ixHeadersSize += 4; // program_id_index (1) + num_accounts (1) + data_len (2 LE)
     ixBodiesSize += ix.accountKeyIndexes.length + ix.data.length;
   }
@@ -208,6 +336,9 @@ export function deserializeMessageV2(
   bytes: Uint8Array,
   startOffset = 0
 ): { message: MessageV2; bytesRead: number } {
+  if (!Number.isInteger(startOffset) || startOffset < 0 || startOffset > bytes.length) {
+    throw new Error(`Invalid startOffset: ${startOffset}`);
+  }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let offset = startOffset;
 
@@ -228,7 +359,7 @@ export function deserializeMessageV2(
   const mask = view.getUint32(offset, true);
   offset += 4;
 
-  if ((mask | CONFIG_MASK_KNOWN_BITS) !== CONFIG_MASK_KNOWN_BITS) {
+  if (((mask | CONFIG_MASK_KNOWN_BITS) >>> 0) !== CONFIG_MASK_KNOWN_BITS) {
     throw new Error(`Unknown TransactionConfigMask bits: 0x${mask.toString(16)}`);
   }
   const pfBits = mask & CONFIG_MASK_PRIORITY_FEE;
@@ -241,6 +372,8 @@ export function deserializeMessageV2(
 
   const numInstructions = bytes[offset++]!;
   const numAddresses = bytes[offset++]!;
+
+  validateHeaderAndCounts(header, numAddresses, numInstructions);
 
   const keysEnd = offset + numAddresses * 32;
   if (keysEnd > bytes.length) {
@@ -306,14 +439,17 @@ export function deserializeMessageV2(
     });
   }
 
+  const message: MessageV2 = {
+    header,
+    config: { priorityFee, computeUnitLimit, loadedAccountsDataSizeLimit, heapSize },
+    lifetimeSpecifier,
+    accountKeys,
+    instructions,
+  };
+  validateMessageV2(message);
+
   return {
-    message: {
-      header,
-      config: { priorityFee, computeUnitLimit, loadedAccountsDataSizeLimit, heapSize },
-      lifetimeSpecifier,
-      accountKeys,
-      instructions,
-    },
+    message,
     bytesRead: offset - startOffset,
   };
 }
@@ -365,7 +501,7 @@ export function deserializeTypedSignature(
   bytes: Uint8Array,
   startOffset = 0
 ): { entry: TypedSignatureEntry; bytesRead: number } {
-  if (startOffset >= bytes.length) {
+  if (!Number.isInteger(startOffset) || startOffset < 0 || startOffset >= bytes.length) {
     throw new Error("Truncated typed signature: missing scheme byte");
   }
   const scheme = bytes[startOffset]!;
@@ -416,6 +552,26 @@ export function computeTransactionV2Id(serializedMessageV2: Uint8Array): Uint8Ar
   return blake3.create().update(TX_MESSAGE_HASH_PREFIX).update(serializedMessageV2).digest();
 }
 
+function validateTypedSignatureSignerBinding(
+  entry: TypedSignatureEntry,
+  signerAddressBytes: Uint8Array,
+  slotIndex: number
+): void {
+  if (entry.scheme === SIGNATURE_SCHEME_ML_DSA_44) {
+    const addrCheck = verifyTypedSignerAddress(
+      signerAddressBytes,
+      SIGNATURE_SCHEME_ML_DSA_44,
+      entry.publicKey,
+      entry.bump
+    );
+    if (!addrCheck.valid) {
+      throw new Error(
+        `Signature slot ${slotIndex}: ${addrCheck.reason ?? "ML-DSA-44 public key does not derive signer address"}`
+      );
+    }
+  }
+}
+
 /**
  * Serializes a complete SIMD-0759 TxV2 wire payload:
  *   [SerializedMessageV2] || [TypedSignature_0] || ... || [TypedSignature_(n-1)]
@@ -424,13 +580,16 @@ export function serializeTransactionV2(
   tx: TransactionV2,
   options?: { allowOversize?: boolean }
 ): Uint8Array {
+  const msgBytes = serializeMessageV2(tx.message);
   if (tx.signatures.length !== tx.message.header.numRequiredSignatures) {
     throw new Error(
       `Signature count (${tx.signatures.length}) must equal numRequiredSignatures (${tx.message.header.numRequiredSignatures})`
     );
   }
-  const msgBytes = serializeMessageV2(tx.message);
-  const sigChunks = tx.signatures.map((s) => serializeTypedSignature(s));
+  const sigChunks = tx.signatures.map((s, i) => {
+    validateTypedSignatureSignerBinding(s, tx.message.accountKeys[i]!, i);
+    return serializeTypedSignature(s);
+  });
   let total = msgBytes.length;
   for (const chunk of sigChunks) total += chunk.length;
 
@@ -450,17 +609,22 @@ export function serializeTransactionV2(
   return out;
 }
 
-/**
- * Deserializes a SIMD-0759 TxV2 wire payload with exact-consumption enforcement
- * (rejects trailing bytes, matching wincode::deserialize_exact in Agave v5.0).
- */
-export function deserializeTransactionV2(bytes: Uint8Array): TransactionV2 {
+function deserializeTransactionV2Internal(
+  bytes: Uint8Array,
+  options?: { allowOversize?: boolean }
+): { transaction: TransactionV2; messageBytes: number } {
+  if (!options?.allowOversize && bytes.length > MAX_TX_V2_SIZE) {
+    throw new Error(
+      `Serialized TxV2 size (${bytes.length} B) exceeds SIMD-0742 limit (${MAX_TX_V2_SIZE} B)`
+    );
+  }
   const { message, bytesRead: msgBytesLen } = deserializeMessageV2(bytes, 0);
   let offset = msgBytesLen;
   const signatures: TypedSignatureEntry[] = [];
 
   for (let i = 0; i < message.header.numRequiredSignatures; i++) {
     const { entry, bytesRead } = deserializeTypedSignature(bytes, offset);
+    validateTypedSignatureSignerBinding(entry, message.accountKeys[i]!, i);
     signatures.push(entry);
     offset += bytesRead;
   }
@@ -471,7 +635,22 @@ export function deserializeTransactionV2(bytes: Uint8Array): TransactionV2 {
     );
   }
 
-  return { message, signatures };
+  return {
+    transaction: { message, signatures },
+    messageBytes: msgBytesLen,
+  };
+}
+
+/**
+ * Deserializes a SIMD-0759 TxV2 wire payload with exact-consumption enforcement
+ * (rejects trailing bytes, matching wincode::deserialize_exact in Agave v5.0),
+ * SIMD-0742 size cap enforcement, message sanitization, and ML-DSA-44 signer PDA binding.
+ */
+export function deserializeTransactionV2(
+  bytes: Uint8Array,
+  options?: { allowOversize?: boolean }
+): TransactionV2 {
+  return deserializeTransactionV2Internal(bytes, options).transaction;
 }
 
 export interface TxV2SignatureSlotBreakdown {
@@ -510,9 +689,12 @@ export interface TxV2ByteBreakdown {
 /**
  * Produces an exact byte-level breakdown of a serialized TxV2 wire transaction.
  */
-export function inspectTransactionV2Bytes(wireBytes: Uint8Array): TxV2ByteBreakdown {
-  const { message, bytesRead: messageBytes } = deserializeMessageV2(wireBytes, 0);
-  const tx = deserializeTransactionV2(wireBytes);
+export function inspectTransactionV2Bytes(
+  wireBytes: Uint8Array,
+  options?: { allowOversize?: boolean }
+): TxV2ByteBreakdown {
+  const { transaction: tx, messageBytes } = deserializeTransactionV2Internal(wireBytes, options);
+  const { message } = tx;
   const txid = computeTransactionV2Id(wireBytes.subarray(0, messageBytes));
 
   const accountKeysBytes = message.accountKeys.length * 32;
@@ -583,23 +765,55 @@ export interface TxV2SignatureVerificationResult {
  */
 export function verifyTransactionV2Signatures(tx: TransactionV2): {
   readonly valid: boolean;
+  readonly reason?: string;
   readonly results: readonly TxV2SignatureVerificationResult[];
 } {
-  const msgBytes = serializeMessageV2(tx.message);
+  const numRequired = tx.message.header.numRequiredSignatures;
+  if (!Number.isInteger(numRequired) || numRequired < 1) {
+    return {
+      valid: false,
+      reason: `V2 transaction must require at least 1 signature (got ${numRequired})`,
+      results: [],
+    };
+  }
+  if (tx.signatures.length === 0) {
+    return {
+      valid: false,
+      reason: `V2 transaction must carry at least 1 signature (got 0, required ${numRequired})`,
+      results: [],
+    };
+  }
+
+  let msgBytes: Uint8Array;
+  try {
+    msgBytes = serializeMessageV2(tx.message);
+  } catch (err) {
+    return {
+      valid: false,
+      reason: err instanceof Error ? err.message : String(err),
+      results: [],
+    };
+  }
+
   const results: TxV2SignatureVerificationResult[] = [];
-  let allValid = tx.signatures.length === tx.message.header.numRequiredSignatures;
+  let allValid = tx.signatures.length === numRequired;
+  let failureReason: string | undefined = allValid
+    ? undefined
+    : `Signature count (${tx.signatures.length}) does not match numRequiredSignatures (${numRequired})`;
 
   for (let i = 0; i < tx.signatures.length; i++) {
     const entry = tx.signatures[i]!;
     const signerAddressBytes = tx.message.accountKeys[i];
     if (!signerAddressBytes) {
       allValid = false;
+      const reason = "Missing signer account key in message.accountKeys";
+      failureReason ??= reason;
       results.push({
         index: i,
         address: "(missing)",
         scheme: entry.scheme,
         valid: false,
-        reason: "Missing signer account key in message.accountKeys",
+        reason,
       });
       continue;
     }
@@ -612,13 +826,17 @@ export function verifyTransactionV2Signatures(tx: TransactionV2): {
       } catch {
         ok = false;
       }
-      if (!ok) allValid = false;
+      const reason = ok ? undefined : "Ed25519 signature verification failed";
+      if (!ok) {
+        allValid = false;
+        failureReason ??= reason;
+      }
       results.push({
         index: i,
         address,
         scheme: entry.scheme,
         valid: ok,
-        reason: ok ? undefined : "Ed25519 signature verification failed",
+        reason,
       });
     } else if (entry.scheme === SIGNATURE_SCHEME_ML_DSA_44) {
       const addrCheck = verifyTypedSignerAddress(
@@ -629,6 +847,7 @@ export function verifyTransactionV2Signatures(tx: TransactionV2): {
       );
       if (!addrCheck.valid) {
         allValid = false;
+        failureReason ??= addrCheck.reason;
         results.push({
           index: i,
           address,
@@ -644,25 +863,33 @@ export function verifyTransactionV2Signatures(tx: TransactionV2): {
       } catch {
         ok = false;
       }
-      if (!ok) allValid = false;
+      const reason = ok ? undefined : "FIPS 204 ML-DSA-44 signature verification failed";
+      if (!ok) {
+        allValid = false;
+        failureReason ??= reason;
+      }
       results.push({
         index: i,
         address,
         scheme: entry.scheme,
         valid: ok,
-        reason: ok ? undefined : "FIPS 204 ML-DSA-44 signature verification failed",
+        reason,
       });
     } else {
       allValid = false;
+      const reason = `Unsupported signature scheme: ${String(entry.scheme)}`;
+      failureReason ??= reason;
       results.push({
         index: i,
         address,
         scheme: entry.scheme,
         valid: false,
-        reason: `Unsupported signature scheme: ${String(entry.scheme)}`,
+        reason,
       });
     }
   }
 
-  return { valid: allValid, results };
+  return allValid
+    ? { valid: true, results }
+    : { valid: false, reason: failureReason, results };
 }

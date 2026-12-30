@@ -105,6 +105,14 @@ export const V2_MESSAGE_PREFIX = MESSAGE_VERSION_PREFIX | 2; // 0x82 (130)
 export const MAX_TX_V2_SIZE = 8192;
 /** Target Solana 3.0 mainnet V2 transaction size in bytes. */
 export const SOLANA_3_0_MAX_TX_SIZE = 12288;
+/** SIMD-0759 / Edgenet maximum required signatures per V2 transaction. */
+export const MAX_TX_V2_SIGNATURES = 12;
+/** SIMD-0759 / Edgenet maximum static account keys per V2 transaction. */
+export const MAX_TX_V2_ACCOUNTS = 64;
+/** SIMD-0759 / Edgenet maximum instructions per V2 transaction. */
+export const MAX_TX_V2_INSTRUCTIONS = 64;
+/** Required byte alignment for requested heap size config values. */
+export const TX_V2_HEAP_SIZE_ALIGNMENT = 1024;
 
 export const CONFIG_MASK_PRIORITY_FEE = 0b11;
 export const CONFIG_MASK_COMPUTE_UNIT_LIMIT = 0b100;
